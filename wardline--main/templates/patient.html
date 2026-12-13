@@ -1,0 +1,321 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }}<script>{ const c = document.querySelector('.chat'); if (c) c.scrollTop = c.scrollHeight; }</script>
+{% endblock %}
+{% block content %}
+{# ---------- 1. Profile hero with the digital wristband #}
+<section class="card hero">
+  <div class="hero-who">
+    <span class="av av-lg {{ 'av-f' if p.gender == 'Female' else '' }}">{{ p.name|initials }}</span>
+    <div class="hero-text">
+      <h1>{{ p.name }}</h1>
+      <div class="chips">
+        <span class="chip chip-{{ status.key }}"><span class="dot"></span>{{ status.label }}</span>
+        {% if p.gender or age is not none %}<span class="chip">{{ [p.gender, (age ~ '') if age is not none else None]|select|join(', ') }}</span>{% endif %}
+        {% if p.language %}<span class="chip">{{ p.language }} speaker</span>{% endif %}
+        {% if p.district %}<span class="chip">{{ ui.icon('pin') }}{{ p.district }}</span>{% endif %}
+        {% if not p.dob %}<a class="chip chip-todo" href="{{ url_for('patient_edit', pid=p.id) }}">Add birth date and details</a>{% endif %}
+      </div>
+      <div class="muted hero-since">Patient since {{ p.registered_at|dt('%B %Y') }} · {{ member_years }} {{ 'year' if member_years == 1 else 'years' }} with the hospital</div>
+    </div>
+  </div>
+
+  <div class="wristband" aria-label="Digital wristband">
+    <div class="wb-strip">
+      <div class="wb-info">
+        <div class="wb-name">{{ p.name }}</div>
+        <div class="wb-row mono">MRN {{ p.mrn }} · DOB {{ p.dob|dt('%d %b %Y') if p.dob else 'not recorded' }}</div>
+        <div class="wb-row mono">{{ p.payer }}</div>
+      </div>
+      <div class="wb-qr">{{ qr|safe }}</div>
+    </div>
+    <div class="row-actions wb-actions">
+      <a class="btn small" href="{{ url_for('patient_card', pid=p.id) }}" target="_blank">{{ ui.icon('idcard') }}Patient card</a>
+      <a class="btn small" href="{{ url_for('patient_edit', pid=p.id) }}">{{ ui.icon('pencil') }}Edit profile</a>
+      <a class="btn small" href="{{ url_for('statement', pid=p.id) }}" target="_blank">{{ ui.icon('printer') }}Statement</a>
+    </div>
+  </div>
+</section>
+
+{# ---------- 2. Next best actions #}
+<section class="next">
+  <div class="next-head"><h2>Next for this patient</h2><span class="mono muted">{{ actions|length }}</span></div>
+  {% if actions %}
+  <div class="next-row">
+    {% for a in actions %}
+    <{{ 'a' if a.href else 'div' }} class="next-card tone-{{ a.tone }}" {% if a.href %}href="{{ a.href }}"{% endif %}>
+      <span class="dot {{ a.tone }}"></span>
+      <div><div class="nc-title">{{ a.title }}</div><div class="nc-sub">{{ a.sub }}</div></div>
+    </{{ 'a' if a.href else 'div' }}>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="next-card tone-ok"><span class="dot ok"></span><div><div class="nc-title">All clear</div><div class="nc-sub">Nothing to collect, renew or follow up</div></div></div>
+  {% endif %}
+</section>
+
+{# ---------- 3. Details #}
+<div class="facts">
+  <section class="card fact">
+    <div class="fact-head">{{ ui.icon('phone') }}<h2>Contact</h2></div>
+    <dl class="kv">
+      <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ p.phone }}">{{ p.phone }}</a></dd>
+      <dt>Reach by</dt><dd>{{ p.channel or 'SMS' }} in {{ p.language or 'Bangla' }}</dd>
+      <dt>Address</dt><dd>{{ p.address }}</dd>
+    </dl>
+  </section>
+  <section class="card fact">
+    <div class="fact-head">{{ ui.icon('users') }}<h2>Emergency contact</h2></div>
+    {% if p.emergency_phone %}
+    <dl class="kv">
+      <dt>Name</dt><dd>{{ p.emergency_name }}</dd>
+      <dt>Relation</dt><dd>{{ p.emergency_relation }}</dd>
+      <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ p.emergency_phone }}">{{ p.emergency_phone }}</a></dd>
+    </dl>
+    {% else %}<p class="muted" style="margin:0">None on file. <a class="go-link" href="{{ url_for('patient_edit', pid=p.id) }}">Add one</a></p>{% endif %}
+  </section>
+  <section class="card fact">
+    <div class="fact-head">{{ ui.icon('shield') }}<h2>Insurance</h2></div>
+    {% if p.payer == 'Self-pay' %}
+      <p style="margin:0">Self-pay</p><p class="muted" style="margin:4px 0 0;font-size:13px">Pays every bill in full. No cover on file.</p>
+    {% else %}
+      <div>{{ p.payer }} · <span class="mono">{{ p.policy_no }}</span></div>
+      {% set cv = p.coverage_pct if p.coverage_status == 'active' else 0 %}
+      <div class="cover">
+        <div class="cover-bar"><b style="width:{{ cv }}%"></b></div>
+        <div class="cover-legend"><span>{{ cv }}% covered</span><span class="muted">patient pays {{ 100 - cv }}%</span></div>
+      </div>
+      {% if cover is not none %}
+      <div class="status" style="margin-top:8px"><span class="dot {{ 'bad' if cover < 0 else ('warn' if cover <= 30 else 'ok') }}"></span>
+        {% if cover < 0 %}Expired {{ -cover }} days ago{% elif cover == 0 %}Ends today{% else %}Valid until {{ p.coverage_until|dt('%d %b %Y') }} · {{ cover }} days left{% endif %}</div>
+      {% endif %}
+    {% endif %}
+  </section>
+</div>
+
+<div class="split">
+  <div class="stack">
+    {# ---------- 4. Journey timeline #}
+    <section class="card">
+      <div class="card-head"><h2>Patient journey</h2><span class="mono muted">{{ journey|length }} touchpoints</span></div>
+      <ol class="journey">
+        {% for e in journey[:16] %}
+        <li class="j-{{ e.kind }} {{ 'j-future' if e.future }}">
+          <span class="j-dot"></span>
+          <div class="j-body">
+            <div class="j-title">{{ e.title }}{% if e.future %} <span class="tag">Upcoming</span>{% endif %}</div>
+            <div class="j-sub">{{ e.sub }}</div>
+          </div>
+          <time class="mono">{{ e.t|dt('%d %b %Y') }}</time>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if journey|length > 16 %}<div class="muted" style="padding:0 20px 16px;font-size:12px">{{ journey|length - 16 }} earlier touchpoints not shown</div>{% endif %}
+    </section>
+
+    {# ---------- 5b. Follow-up care #}
+    <section class="card" id="care">
+      <div class="card-head"><h2>Follow-up care</h2><span class="mono muted">{{ care|selectattr('state','in',['active','ending'])|list|length }} running</span></div>
+      <p class="auto-note">{{ ui.icon('checks') }}Type in what the doctor or nurse prescribed. Wardline only reminds the patient. It never picks a medicine or a dose.</p>
+      {% if care %}
+      <table class="lines">
+        <tr><th>Medicine</th><th>Times</th><th class="num">Left</th><th></th></tr>
+        {% for c in care %}
+        <tr>
+          <td><div>{{ c.drug }}{% if c.dose %}, {{ c.dose }}{% endif %}</div><div class="mono muted">{{ c.days }} days from {{ c.start_date|dt('%d %b') }}{% if c.note %} · {{ c.note }}{% endif %}</div></td>
+          <td class="mono">{{ c.times_list|join(', ') }}</td>
+          <td class="num">{% if c.state == 'stopped' %}<span class="tag">Stopped</span>{% elif c.state == 'finished' %}<span class="tag">Finished</span>
+            {% elif c.starts_later %}<span class="tag">Starts {{ c.start_date|dt('%d %b') }}</span>
+            {% else %}<span class="mono" style="{{ 'color:var(--warn)' if c.state == 'ending' }}">{{ c.left }} {{ 'day' if c.left == 1 else 'days' }}</span>{% endif %}</td>
+          <td class="num">{% if c.state in ('active', 'ending') %}<form method="post" action="{{ url_for('rx_stop', rid=c.id) }}"><button class="btn small quiet" title="Stop reminders for this medicine" aria-label="Stop {{ c.drug }}">{{ ui.icon('x') }}</button></form>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<div class="empty" style="padding:12px 20px">No medicines entered yet.</div>{% endif %}
+      <form class="issue care-form" method="post" action="{{ url_for('rx_add', pid=p.id) }}">
+        <select name="item_id" aria-label="Medicine from the pharmacy">
+          <option value="">Medicine from the pharmacy</option>
+          {% for it in meds %}<option value="{{ it.id }}">{{ it.item }}</option>{% endfor %}
+        </select>
+        <input name="drug" placeholder="or type another name" aria-label="Other medicine name">
+        <input name="dose" placeholder="Dose as prescribed, e.g. 1 tablet" aria-label="Dose as prescribed">
+        <input type="number" name="days" min="1" max="365" placeholder="Days" aria-label="Number of days" required>
+        <input name="note" placeholder="Note, e.g. after food" aria-label="Note">
+        <div class="care-times">
+          <label><input type="checkbox" name="slot" value="08:00"> সকাল 8:00</label>
+          <label><input type="checkbox" name="slot" value="14:00"> দুপুর 2:00</label>
+          <label><input type="checkbox" name="slot" value="21:00"> রাত 9:00</label>
+          <input name="custom" placeholder="Other times, e.g. 18:30" aria-label="Other times">
+        </div>
+        <div class="care-times">
+          <label>Follow-up visit by <input type="date" name="visit_on" aria-label="Follow-up visit date"></label>
+          <select name="provider_id" aria-label="Doctor for the follow-up"><option value="">Any doctor</option>{% for d in providers %}<option value="{{ d.id }}">{{ d.name }} · {{ d.clinic }}</option>{% endfor %}</select>
+        </div>
+        <button class="btn go">Add and start reminders</button>
+      </form>
+      {% if care_visits %}
+      <div class="care-list">
+        {% for v in care_visits %}
+        <div class="care-row"><span>{{ ui.icon('calendar') }}Follow-up visit by <b>{{ v.due_on|dt('%d %b') }}</b>{% if v.prov %} · {{ v.prov }}{% endif %}{% if v.note %} · {{ v.note }}{% endif %}</span>
+          <span class="tag">{{ 'Booked' if v.status == 'booked' else 'Done' if v.status == 'done' else ('Overdue' if v.days_to < 0 else 'Not booked yet') }}</span></div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if care_dues %}
+      <div class="care-list">
+        {% for d in care_dues %}<div class="care-row"><span>{{ ui.icon('receipt') }}{{ d.balance|money }} to pay by <b>{{ d.due.strftime('%d %b') }}</b></span><span class="tag">{{ 'Overdue' if d.days_to < 0 else 'Due in ' ~ d.days_to ~ ' days' }}</span></div>{% endfor %}
+      </div>
+      {% endif %}
+      <p class="muted" style="padding:0 20px 16px;font-size:12px">The patient's own page: <a class="go-link" href="{{ care_url }}" target="_blank">{{ care_url }}</a></p>
+    </section>
+
+    {# ---------- 5a. Medicines, saline, consumables and services given #}
+    <section class="card" id="items">
+      <div class="card-head">
+        <h2>Medicines and supplies on the next bill</h2>
+        <span class="mono muted">{{ pending|length }} not billed yet</span>
+      </div>
+      <form class="issue" method="post" action="{{ url_for('issue_item', pid=p.id) }}">
+        <select name="item_id" aria-label="Product or service" required>
+          <option value="">Add an extra medicine, saline, consumable or test</option>
+          {% for cat, label in [('Medicine','Medicines'), ('IV fluid','IV fluids and saline'), ('Consumable','Consumables'), ('Test','Tests'), ('Procedure','Procedures')] %}
+          <optgroup label="{{ label }}">
+            {% for it in catalog if it.category == cat %}
+            <option value="{{ it.id }}" {{ 'disabled' if it.on_hand is not none and it.on_hand < 1 }}>{{ it.item }} · {{ it.price|money }}/{{ it.unit }}{% if it.on_hand is not none %} · {{ it.on_hand }} in stock{% endif %}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+        </select>
+        <input type="number" name="qty" min="1" max="500" value="1" aria-label="Quantity">
+        <button class="btn go">Add extra</button>
+      </form>
+      <p class="auto-note">{{ ui.icon('checks') }}Ward and clinic packages are added automatically every day and at each visit. Add only extras here, like medicines a doctor ordered.</p>
+      {% if pending %}
+      <table class="lines pending">
+        <tr><th>Given</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th></th></tr>
+        {% for i in pending %}
+        <tr>
+          <td><div>{{ i.name }}{% if i.auto_key %} <span class="tag tag-auto">Package</span>{% endif %}</div><div class="mono muted">{{ i.category }} · {{ i.issued_at|dt('%d %b %H:%M') }} · {{ 'Added automatically' if i.auto_key else ui.agent_name(i.issued_by) }}</div></td>
+          <td class="num mono">{{ i.qty }} {{ i.unit }}</td><td class="num mono">{{ i.price|money }}</td><td class="num mono">{{ (i.qty * i.price)|money }}</td>
+          <td class="num"><form method="post" action="{{ url_for('remove_item', iid=i.id) }}"><button class="btn small quiet" title="Remove and return to stock" aria-label="Remove {{ i.name }}">{{ ui.icon('x') }}</button></form></td>
+        </tr>
+        {% endfor %}
+      </table>
+      <div class="pending-foot">
+        <span>Not billed yet: <b class="mono">{{ pending_total|money }}</b></span>
+        <span class="muted">{{ 'Billed automatically at discharge' if on_stay else 'Billed automatically with the visit or on the next billing run' }}</span>
+      </div>
+      {% else %}<div class="empty" style="padding:16px 20px">Nothing waiting. Everything given so far is already on a bill.</div>{% endif %}
+    </section>
+
+    {# ---------- 5. Bills #}
+    <section class="card" id="bills">
+      <div class="card-head"><h2>Bills and breakdown</h2><span class="mono muted">{{ bills|length }}</span></div>
+      {% if spend %}
+      <div class="spend">
+        <div class="spend-label muted">Where the money went</div>
+        <div class="spend-bar">{% for s in spend %}<b class="sp-{{ loop.index }}" style="width:{{ s.pct }}%" title="{{ s.name }} {{ s.amount|money }}"></b>{% endfor %}</div>
+        <div class="spend-legend">{% for s in spend %}<span><i class="sp-{{ loop.index }}"></i>{{ s.name }} <span class="mono muted">{{ s.amount|money }}</span></span>{% endfor %}</div>
+      </div>
+      {% endif %}
+      {% for b in bills %}
+      <article class="bill">
+        <div class="bill-top">
+          <div>
+            <div class="bill-id mono">CL-{{ '%04d'|format(b.c.id) }}</div>
+            <div class="muted bill-src">{% if b.source %}{{ b.source.kind }} · {% if b.source.kind == 'Pharmacy and services' %}counter items, {{ b.c.created_at|dt('%d %b %Y') }}{% elif b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, bed {{ b.source.bed }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.prov }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</div>
+          </div>
+          <span class="status"><span class="dot {{ {'Paid':'ok','Part paid':'warn','Unpaid':'bad'}[b.state] if b.c.patient_share else 'ok' }}"></span>{{ b.state if b.c.patient_share else 'Fully covered' }}</span>
+        </div>
+        <table class="lines">
+          <tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
+          {% for g in b.groups %}
+          <tr class="grp"><td colspan="3">{{ g.name }}</td><td class="num mono">{{ g.subtotal|money }}</td></tr>
+          {% for l in g.lines %}
+          <tr><td><div>{{ l.description }}</div><div class="mono muted">{{ l.code }}</div></td><td class="num mono">{{ l.qty }}</td><td class="num mono">{{ l.amount|money }}</td><td class="num mono">{{ l.line_total|money }}</td></tr>
+          {% endfor %}
+          {% endfor %}
+        </table>
+        <dl class="sum">
+          <dt>Total</dt><dd class="mono">{{ b.c.total|money }}</dd>
+          <dt>Insurer pays{% if b.pct %} ({{ b.pct }}%){% endif %}</dt><dd class="mono">− {{ b.c.payer_share|money }}</dd>
+          <dt>Patient share</dt><dd class="mono">{{ b.c.patient_share|money }}</dd>
+          <dt>Paid</dt><dd class="mono">− {{ b.paid|money }}</dd>
+          <dt class="strong">Balance</dt><dd class="mono strong {{ 'neg' if b.balance }}">{{ b.balance|money }}</dd>
+        </dl>
+        <div class="bill-actions">
+          <a class="btn small" href="{{ url_for('bill_sheet', cid=b.c.id) }}" target="_blank">{{ ui.icon('printer') }}Bill sheet</a>
+          {% if b.balance > 0 %}
+          <form class="pay" method="post" action="{{ url_for('pay_bill', cid=b.c.id) }}">
+            <input type="number" name="amount" min="1" max="{{ b.balance }}" value="{{ b.balance }}" aria-label="Amount">
+            <select name="method" aria-label="Payment method">{% for m in methods %}<option>{{ m }}</option>{% endfor %}</select>
+            <input name="reference" placeholder="Txn ID (optional)" aria-label="Transaction reference">
+            <button class="btn small go">Collect payment</button>
+          </form>
+          {% endif %}
+        </div>
+      </article>
+      {% else %}<div class="empty">No bills yet. Billing creates them after a discharge or a completed visit.</div>{% endfor %}
+    </section>
+  </div>
+
+  <div class="stack">
+    {# ---------- 6. Money at a glance #}
+    <section class="card">
+      <div class="card-head flat"><h2>Money</h2></div>
+      <div class="money">
+        <div><span class="muted">Billed</span><b class="mono">{{ totals.billed|money }}</b></div>
+        <div><span class="muted">Insurer</span><b class="mono">{{ totals.insurer|money }}</b></div>
+        <div><span class="muted">Paid</span><b class="mono">{{ totals.paid|money }}</b></div>
+        <div class="{{ 'due' if totals.balance }}"><span class="muted">Balance</span><b class="mono">{{ totals.balance|money }}</b></div>
+      </div>
+      {% if pays %}
+      <ul class="queue">
+        {% for y in pays %}
+        <li><div class="pay-row"><span class="mono">{{ y.amount|money }}</span><span class="muted">{{ y.method }} · {{ y.created_at|dt('%d %b') }}</span>
+          <a class="go-link" href="{{ url_for('receipt', pay_id=y.id) }}" target="_blank">Receipt</a></div></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+
+    {# ---------- 7. Visit reliability ring #}
+    <section class="card">
+      <div class="card-head flat"><h2>Visit reliability</h2></div>
+      <div class="rel">
+        {% set pct = rel.pct if rel.pct is not none else 0 %}
+        <svg viewBox="0 0 64 64" class="ring" aria-hidden="true">
+          <circle cx="32" cy="32" r="27" class="ring-bg"/>
+          <circle cx="32" cy="32" r="27" class="ring-fg {{ 'low' if rel.pct is not none and rel.pct < 70 }}" style="stroke-dasharray:{{ (pct / 100 * 169.6)|round(1) }} 169.6"/>
+        </svg>
+        <div>
+          {% if rel.pct is not none %}
+          <div class="rel-big mono">{{ rel.pct }}%</div>
+          <div class="muted" style="font-size:13px">{{ rel.kept }} kept, {{ rel.missed }} missed.
+            {% if rel.pct >= 90 %}Reliable: safe to book prime slots.{% elif rel.pct >= 70 %}Usually comes.{% else %}Often misses: send an extra reminder.{% endif %}</div>
+          {% else %}<div class="muted" style="font-size:13px">No past visits yet</div>{% endif %}
+        </div>
+      </div>
+    </section>
+
+    {# ---------- 8. Conversation #}
+    <section class="card">
+      <div class="card-head flat"><h2>Conversation</h2><span class="mono muted">{{ p.channel }}</span></div>
+      {% if msgs %}
+      <div class="chat">
+        {% for m in msgs|reverse %}
+        <div class="bubble-{{ 'in' if m.direction == 'in' else 'out' }}">
+          <div class="b-text">{{ m.body }}</div>
+          <div class="b-meta mono">{{ 'Patient' if m.direction == 'in' else (m.kind|capitalize) }} · {{ (m.send_at or m.created_at)|dt('%d %b %H:%M') }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<div class="empty">No messages</div>{% endif %}
+    </section>
+
+    {% if p.admin_note %}
+    <section class="card"><div class="card-head flat"><h2>Admin note</h2></div><div class="card-body" style="padding-top:8px">{{ p.admin_note }}</div></section>
+    {% endif %}
+  </div>
+</div>
+<script>{ const c = document.querySelector('.chat'); if (c) c.scrollTop = c.scrollHeight; }</script>
+{% endblock %}

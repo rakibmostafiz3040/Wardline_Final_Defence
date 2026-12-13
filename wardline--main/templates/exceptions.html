@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Needs a person{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Needs a person</h1>
+    <p class="sub">What the agents would not decide alone: approvals, money, clinical questions and gaps they could not fill. Every decision is logged with your name.</p>
+  </div>
+  <div class="tabs">
+    <a href="{{ url_for('exceptions') }}" class="{{ 'on' if status == 'open' }}">Open</a>
+    <a href="{{ url_for('exceptions', status='done') }}" class="{{ 'on' if status != 'open' }}">Resolved</a>
+  </div>
+</div>
+
+{% set ICON = {'scheduling': 'calendar', 'beds': 'bed', 'staffing': 'users', 'inventory': 'package', 'billing': 'receipt', 'comms': 'message', 'surge': 'radar', 'ambulance': 'ambulance', 'followup': 'clock', 'payroll': 'idcard', 'agreements': 'file', 'chief': 'radar'} %}
+{% if rows %}
+<div class="ex-chips" role="group" aria-label="Filter by agent">
+  <button class="on" data-ag="all">All <span class="mono">{{ rows|length }}</span></button>
+  {% for ag in rows|map(attribute='agent')|unique %}<button data-ag="{{ ag }}">{{ ui.agent_name(ag) }} <span class="mono">{{ rows|selectattr('agent', 'equalto', ag)|list|length }}</span></button>{% endfor %}
+</div>
+{% endif %}
+<section class="card ex-card">
+  {% if rows %}
+  <ul class="queue ex-list">
+    {% for e in rows %}
+    <li class="ex-item" data-ag="{{ e.agent }}" style="--i:{{ loop.index0 if loop.index0 < 12 else 12 }}">
+      <span class="ex-ic">{{ ui.icon(ICON.get(e.agent, 'alert')) }}</span>
+      <div class="ex-body">
+      <div class="q-top"><span>{{ ui.agent_name(e.agent) }} · {{ e.kind|replace('_', ' ') }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
+      <div class="q-sum">{{ e.summary }}</div>
+      {% if e.detail %}<div class="q-detail">{{ e.detail }}</div>{% endif %}
+      {% if e.ai_note %}<div class="q-ai">{{ ui.ai_tag() }}<span>{{ e.ai_note }}</span></div>{% endif %}
+      {% if e.status == 'open' %}
+      {% set a = e.action|fromjson %}
+      <div class="row-actions">
+        <form class="inline" method="post" action="{{ url_for('exception_resolve', eid=e.id, decision='approve') }}">
+          <button class="btn small go">{{ ui.icon('check') }}{{ {'po':'Approve order','bed_wait':'Keep waiting','self_pay':'Bill patient directly'}.get(a.type, 'Mark handled') }}</button></form>
+        <form class="inline" method="post" action="{{ url_for('exception_resolve', eid=e.id, decision='reject') }}">
+          <button class="btn small quiet">{{ ui.icon('x') }}{{ {'po':'Reject order','bed_wait':'Cancel request'}.get(a.type, 'Dismiss') }}</button></form>
+      </div>
+      {% else %}
+      <div class="q-detail muted">{{ e.status|capitalize }} by {{ ui.agent_name(e.resolved_by) }}, {{ e.resolved_at|dt }}</div>
+      {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<div class="ex-empty">{{ ui.icon('check') }}<b>{{ 'All clear' if status == 'open' else 'Nothing resolved yet' }}</b><span>{{ 'No agent is waiting on a decision right now.' if status == 'open' else 'Decisions you make show here with who made them.' }}</span></div>{% endif %}
+</section>
+<script>
+{
+  document.querySelectorAll('.ex-chips [data-ag]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.ex-chips [data-ag]').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.ex-item').forEach(li => { li.hidden = b.dataset.ag !== 'all' && li.dataset.ag !== b.dataset.ag; });
+  }));
+  document.querySelectorAll('.ex-item form').forEach(f => f.addEventListener('submit', e => {
+    if (f.dataset.go) return; e.preventDefault(); f.dataset.go = 1;
+    const li = f.closest('.ex-item'); li.classList.add('leaving'); setTimeout(() => f.submit(), 260);
+  }));
+}
+</script>
+{% endblock %}

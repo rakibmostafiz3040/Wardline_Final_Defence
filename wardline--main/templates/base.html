@@ -1,0 +1,137 @@
+{% import "_ui.html" as ui with context %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Wardline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_v) }}">
+</head>
+<body>
+{% set here = request.endpoint %}
+<div class="shell">
+  <aside class="side">
+    <a class="logo" href="{{ url_for('overview') }}"><span class="logo-mark"></span>Wardline</a>
+    <div class="navs">
+    {% macro nav_link(it) %}{% set n = nav_counts.get(it.ep) %}
+      <a href="{{ url_for(it.ep) }}" class="{{ 'on' if here in it.match }}{{ ' locked' if (it.ep.startswith('payroll') and not can_pay) or (it.ep.startswith('agr_') and not can_agr) }}" {{ 'aria-current=page' if here in it.match }}>{{ ui.icon(it.icon) }}<span class="lbl">{{ it.label }}</span>{% if n %}<span class="count {{ 'hot' if it.ep in ('exceptions', 'ambulances') }}">{{ n }}</span>{% endif %}</a>
+    {% endmacro %}
+    {% for title, items in nav_mine %}
+    {% if title %}<div class="nav-label">{{ title }}</div>{% endif %}
+    <nav class="nav">{% for it in items %}{{ nav_link(it) }}{% endfor %}</nav>
+    {% endfor %}
+    {% if nav_rest %}
+    {% set ns = namespace(on=false) %}{% for it in nav_rest %}{% if here in it.match %}{% set ns.on = true %}{% endif %}{% endfor %}{% set rest_on = ns.on %}
+    <button type="button" class="nav-more-btn" id="navMoreBtn" aria-expanded="{{ 'true' if rest_on else 'false' }}" aria-controls="navMore">
+      <span>Other pages</span><span class="mono">{{ nav_rest|length }}</span>{{ ui.icon('right') }}</button>
+    <nav class="nav nav-more {{ 'open' if rest_on }}" id="navMore">{% for it in nav_rest %}{{ nav_link(it) }}{% endfor %}</nav>
+    {% endif %}
+    </div>
+    {% if user %}
+    <div class="me">
+      <span class="av">{{ user.name|initials }}</span>
+      <div class="me-text"><div class="nm">{{ user.name }}</div><form method="post" action="{{ url_for('switch_role') }}" title="{{ role_hint.get(user.role, '') }}"><select name="role" class="role-sw" aria-label="Your role" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == user.role }}>{{ r }}</option>{% endfor %}</select></form></div>
+      <form method="post" action="{{ url_for('logout') }}"><button class="btn small quiet" title="Sign out">Sign out</button></form>
+    </div>
+    {% endif %}
+    <div class="side-foot">
+      Admin work only. Agents never diagnose or prescribe; medicines reach a bill only after staff record them.
+      {% if on_vercel %}<br><br>Demo data. It resets when the server restarts.{% endif %}
+      <form method="post" action="{{ url_for('reset') }}" onsubmit="return confirm('Reset all demo data?')">
+        <button class="btn quiet small">Reset demo data</button></form>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="top">
+      <span class="crumb">{{ today.strftime('%A %d %B %Y') }}</span>
+      <div class="row-actions">{% block top_actions %}<a class="btn primary" href="{{ url_for('chief_page') }}#run">{{ ui.icon('play') }}Run all agents</a>{% endblock %}</div>
+    </div>
+    <div class="page">
+      {% for m in get_flashed_messages() %}
+        {% if m is mapping %}
+        <div class="flash run">
+          <div>{% for l in m.lines %}<div>{{ l }}</div>{% endfor %}</div>
+          <a class="btn small go" href="{{ m.href }}">{% if m.label %}{{ m.label }}{% else %}See what it did · {{ m.count }} {{ 'action' if m.count == 1 else 'actions' }}{% endif %} {{ ui.icon('arrow') }}</a>
+        </div>
+        {% else %}<div class="flash">{{ m }}</div>{% endif %}
+      {% endfor %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</div>
+<script>
+  // ?f=due opens a page with that filter already on
+  addEventListener('load', () => {
+    const f = new URLSearchParams(location.search).get('f');
+    if (!f) return;
+    const b = document.querySelector(`.bed-filters [data-filter="${CSS.escape(f)}"], .bed-filters [data-status="${CSS.escape(f)}"], [data-status="${CSS.escape(f)}"]`);
+    if (b) { b.click(); b.scrollIntoView({block: 'nearest'}); }
+  });
+</script>
+{% if session.get('user') %}
+<button type="button" class="vfab" id="vfab" aria-label="Ask by voice. Hold to talk" title="Hold to talk, or tap">{{ ui.icon('mic') }}</button>
+<section class="vpanel" id="vpanel" hidden aria-label="Voice assistant">
+  <div class="vp-head">
+    <div><b>Ask Wardline</b><span class="muted" id="vsub">Tap the mic and speak</span></div>
+    <div class="vp-ctl">
+      <div class="vlang" role="radiogroup" aria-label="Speaking language">
+        <button type="button" data-lang="bn-BD" aria-label="Bangla">বাংলা</button><button type="button" data-lang="en-IN" aria-label="English">EN</button>
+      </div>
+      <button type="button" class="vconv" id="vconv" aria-pressed="true" title="Keep listening for a follow-up after each answer">Follow-up on</button>
+      <button type="button" class="btn small quiet" id="vclose" aria-label="Close">{{ ui.icon('x') }}</button>
+    </div>
+  </div>
+  <div class="vp-body" id="vbody">
+    <div class="vp-hint" id="vhint">
+      <p class="muted">Hold the mic and speak, or tap one of these</p>
+      <div class="vp-try">
+        <button type="button" data-ask="Ajker update dao">Ajker update dao</button>
+        <button type="button" data-ask="What can you do?">What can I say?</button>
+        <button type="button" data-ask="Aj ki ki appointment ache?">Aj ki ki appointment ache?</button>
+        <button type="button" data-ask="C ward e koyta bed khali?">C ward e koyta bed khali?</button>
+        <button type="button" data-ask="Waiting room e koyjon ache?">Waiting room e koyjon ache?</button>
+        <button type="button" data-ask="Aj rate Paediatrics e koyjon nurse?">Aj rate Paediatrics e koyjon nurse?</button>
+        <button type="button" data-ask="Gloves koydin cholbe?">Gloves koydin cholbe?</button>
+        <button type="button" data-ask="Koyta message er reply baki?">Koyta message er reply baki?</button>
+        <button type="button" data-ask="Free bed gulo dekhao">Free bed gulo dekhao</button>
+        <button type="button" data-ask="Waiting patient der bed e dao">Waiting patient der bed e dao</button>
+      </div>
+    </div>
+  </div>
+  <div class="vp-status" id="vstatus" hidden>
+    <span class="vp-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="vp-live" id="vstatustext">Listening</span>
+    <button type="button" class="btn small quiet" id="vstop">Stop</button>
+  </div>
+  <form class="vp-type" id="vtype" autocomplete="off">
+    <input id="vtext" placeholder="Or type: B ward e koyta bed khali?" aria-label="Type a question">
+    <button class="btn small quiet" aria-label="Ask">{{ ui.icon('send') }}</button>
+    <button type="button" class="vmic" id="vmic" aria-label="Hold to talk">{{ ui.icon('mic') }}</button>
+  </form>
+</section>
+<script src="{{ url_for('static', filename='voice.js', v=asset_v) }}" defer></script>
+{% endif %}
+<script>
+{
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.stats .figure, .bs-n').forEach(el => {
+    if (el.querySelector('[data-count]') || el.hasAttribute('data-count')) return;
+    const node = [...el.childNodes].find(n => n.nodeType === 3 && /\d/.test(n.nodeValue)); if (!node) return;
+    const m = node.nodeValue.match(/^(\s*[^\d-]*)(-?[\d,]+)(\.\d+)?(.*)$/s); if (!m || m[3]) return;
+    const end = +m[2].replace(/,/g, ''); if (!end || end > 1e9) return;
+    const comma = m[2].includes(','), t0 = performance.now();
+    const fmt = v => comma ? Math.round(v).toLocaleString('en-IN') : String(Math.round(v));
+    (function f(t) { const p = Math.min(1, (t - t0) / 800); node.nodeValue = m[1] + fmt(end * (1 - Math.pow(1 - p, 3))) + m[4]; if (p < 1) requestAnimationFrame(f); })(t0);
+  });
+  const btn = document.getElementById('navMoreBtn'), box = document.getElementById('navMore');
+  if (btn && box) {
+    let open = box.classList.contains('open');
+    try { if (!open && localStorage.getItem('wl-nav-more') === '1') open = true; } catch (e) {}
+    const set = v => { box.classList.toggle('open', v); btn.setAttribute('aria-expanded', v); };
+    set(open);
+    btn.addEventListener('click', () => { const v = !box.classList.contains('open'); set(v); try { localStorage.setItem('wl-nav-more', v ? '1' : '0'); } catch (e) {} });
+  }
+}
+</script>
+</body>
+</html>

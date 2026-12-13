@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}Patient messages{% endblock %}
+{% block top_actions %}{{ ui.run('comms', 'Process messages') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Patient messages</h1>
+    <p class="sub">One conversation per patient. Admin questions get an automatic reply in Bangla, Banglish or English. Anything about symptoms or medicines goes to a nurse, never to the bot.</p>
+  </div>
+  <button type="button" class="btn" id="newmsg">{{ ui.icon('message') }}Log or send a message</button>
+</div>
+
+<div class="ap2-stats ms-stats">
+  <button class="ap2-stat" data-filter="needs"><span class="ap2-l">Need a reply</span><b class="mono {{ 'warn-t' if totals.needs }}" data-count="{{ totals.needs }}">{{ totals.needs }}</b><span class="ap2-s">{{ 'front desk can answer these' if totals.needs else 'all caught up' }}</span></button>
+  <button class="ap2-stat" data-filter="nurse"><span class="ap2-l">Nurse to call back</span><b class="mono {{ 'neg' if totals.nurse }}" data-count="{{ totals.nurse }}">{{ totals.nurse }}</b><span class="ap2-s">symptoms or medicines</span></button>
+  <button class="ap2-stat" data-filter="queued"><span class="ap2-l">Queued to send</span><b class="mono" data-count="{{ totals.queued }}">{{ totals.queued }}</b><span class="ap2-s">{{ totals.sent_today }} sent today</span></button>
+  <div class="ap2-stat"><span class="ap2-l">Answered by the bot</span><b class="mono accent-text" data-count="{{ totals.auto }}">{{ totals.auto }}</b><span class="ap2-s">today, without staff</span></div>
+</div>
+
+<section class="card inbox">
+  <div class="inbox-list">
+    <div class="inbox-tools">
+      <div class="search">{{ ui.icon('search') }}<input id="tq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
+      <div class="tabs bed-filters" role="group" aria-label="Filter conversations">
+        <button class="on" data-filter="all">All</button>
+        <button data-filter="needs">Need reply <span class="mono muted">{{ totals.needs }}</span></button>
+        <button data-filter="nurse">Nurse <span class="mono muted">{{ totals.nurse }}</span></button>
+        <button data-filter="queued">Queued</button>
+      </div>
+    </div>
+    <div class="threads">
+      {% for t in threads %}
+      <button type="button" style="--i:{{ loop.index0 if loop.index0 < 14 else 14 }}" class="thread {{ 'needs' if t.needs }}{{ ' nurse' if t.nurse }}" data-pid="{{ t.pid }}"
+        data-needs="{{ 1 if t.needs else 0 }}" data-nurse="{{ 1 if t.nurse else 0 }}" data-queued="{{ 1 if t.queued else 0 }}" data-q="{{ (t.name ~ ' ' ~ t.mrn)|lower }}">
+        <span class="av">{{ t.name|initials }}</span>
+        <span class="th-mid">
+          <span class="th-top"><span class="th-name">{{ t.name }}</span><span class="mono muted th-at">{{ t.at|ago }}</span></span>
+          <span class="th-last">{% if t.last.direction == 'out' %}<span class="muted">You: </span>{% endif %}{{ t.last.body }}</span>
+          <span class="th-tags">
+            {% if t.nurse %}<span class="ms-tag nurse"><i></i>Nurse to call{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>
+            {% elif t.needs %}<span class="ms-tag needs"><i></i>Needs reply{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>{% endif %}
+            {% if t.queued %}<span class="ms-tag">{{ t.queued }} queued</span>{% endif %}
+            {% if 'telegram' in (chats.get(t.pid) or {}).get('channels', []) %}<span class="ms-tag tg">Telegram</span>{% endif %}
+          </span>
+        </span>
+      </button>
+      {% endfor %}
+      <div class="empty" id="nothreads" hidden>Nothing matches</div>
+    </div>
+  </div>
+  <div class="inbox-pane" id="pane">
+    <div class="empty pane-empty">{{ ui.icon('message') }}<span>Pick a conversation</span></div>
+  </div>
+</section>
+
+<section class="card bot-panel ms-bot">
+  <div class="bp-main">
+    <div class="bp-txt">
+      <h2>Telegram patient chatbot</h2>
+      <p class="muted">Patients message the hospital's Telegram bot in Bangla or English. The bot answers questions, books, moves and cancels visits from real open slots, registers new patients and sends anything medical to a nurse. {{ bot_today }} {{ 'visit' if bot_today == 1 else 'visits' }} booked by chat today.</p>
+      <div class="row-actions">
+        {% if tg.token %}
+          {% if tg.name %}<a class="btn go" href="https://t.me/{{ tg.name }}" target="_blank" rel="noopener">{{ ui.icon('message') }}Open @{{ tg.name }}</a>{% endif %}
+          <form class="inline" method="post" action="{{ url_for('telegram_setup') }}"><button class="btn {{ 'quiet' if tg.name }}">{{ 'Reconnect' if tg.name else 'Connect' }} Telegram</button></form>
+        {% else %}
+          <span class="muted bp-tg">Add <span class="mono">TELEGRAM_BOT_TOKEN</span> in Vercel and redeploy to switch the bot on</span>
+        {% endif %}
+      </div>
+      {% if tg.status %}<div class="tg-status tg-{{ tg.status.state }}"><span class="dot"></span>{{ tg.status.text }}</div>{% endif %}
+    </div>
+    {% if chat_qr %}<div class="bp-qr" title="Scan to open the Telegram bot">{{ chat_qr|safe }}<span class="muted">Scan to open the bot</span></div>{% endif %}
+  </div>
+</section>
+
+
+{# ---------- one conversation #}
+{% for t in threads %}
+<template id="t-thread-{{ t.pid }}">
+  <div class="cv-head">
+    <button type="button" class="btn small quiet cv-back" aria-label="Back">{{ ui.icon('left') }}</button>
+    <div class="cv-who"><span class="th-name">{{ t.name }}</span><span class="muted mono">{{ t.mrn }} · <a class="go-link" href="tel:{{ t.phone }}">{{ t.phone }}</a></span></div>
+    {% set c = chats.get(t.pid) %}
+    {% if c %}
+    <form class="inline" method="post" action="{{ url_for('message_bot_toggle', pid=t.pid) }}">
+      <button class="btn small {{ '' if c.paused else 'quiet' }}" title="{{ 'Let the bot answer this patient again' if c.paused else 'Stop the bot so you can reply yourself' }}">{{ 'Hand back to bot' if c.paused else "I'll take this" }}</button>
+    </form>
+    {% endif %}
+    <a class="btn small quiet" href="{{ url_for('patient', pid=t.pid) }}">{{ ui.icon('user') }}Profile</a>
+  </div>
+  {% if c and c.paused %}<div class="cv-alert cv-info">You're handling this chat. The bot stays quiet until you hand it back.</div>{% endif %}
+  {% if t.nurse %}
+  <div class="cv-alert">This patient asked about symptoms or medicines. A nurse should call them back. Mark it handled once that's done.</div>
+  {% endif %}
+  <div class="cv-body">
+    {% set ns = namespace(d='') %}
+    {% for m in t.msgs %}{% set at = m.send_at or m.created_at %}
+    {% if at[:10] != ns.d %}{% set ns.d = at[:10] %}<div class="cv-day">{{ at|dt('%a %d %b') }}</div>{% endif %}
+    <div class="msg {{ m.direction }}" style="--d:{{ [loop.revindex0, 6]|min }}">
+      <div class="bubble-{{ m.direction }}">{{ m.body }}</div>
+      <div class="msg-meta mono">
+        {% if m.direction == 'out' %}{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} {% endif %}{{ m.kind|capitalize }} · {% endif %}{% if m.channel == 'telegram' %}Telegram · {% endif %}
+        {{ at|dt('%H:%M') }}
+        {% if m.direction == 'out' %} · <span class="ms-{{ m.status }}">{{ {'sent': 'Sent', 'queued': 'Queued', 'scheduled': 'Scheduled ' ~ (m.send_at|dt('%a %H:%M'))}.get(m.status, m.status) }}</span>
+        {% else %} · <span class="ms-{{ m.status|replace(' ', '-') }}">{{ m.status|capitalize }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <form class="cv-reply" method="post" action="{{ url_for('message_reply', pid=t.pid) }}">
+    <div class="quick">{% for q in quick %}<button type="button" class="qr" data-text="{{ q }}">{{ q.split('.')[0][:34] }}{{ '…' if q.split('.')[0]|length > 34 }}</button>{% endfor %}</div>
+    <textarea name="body" rows="2" placeholder="Write a reply. Ctrl + Enter sends" aria-label="Reply"></textarea>
+    <div class="cv-row">
+      {% if not t.nurse %}<button type="button" class="btn small draft" data-pid="{{ t.pid }}">{{ ui.icon('sparkle') }}Draft a reply</button>{% endif %}
+      <span class="muted dr-small draft-why"></span>
+      {% if t.needs or t.nurse %}<button type="submit" formaction="{{ url_for('message_handled', pid=t.pid) }}" class="btn small quiet">Mark handled</button>{% endif %}
+      <button class="btn go small">Send</button>
+    </div>
+  </form>
+</template>
+{% endfor %}
+
+{# ---------- log incoming or start a new message #}
+<template id="t-new">
+  <div class="dr-head">
+    <div><div class="mono muted">SMS, phone or front desk</div><h2 class="dr-title">New message</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  <form method="post" class="dr-qb new-form" action="{{ url_for('inbound') }}">
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="dir" value="in" checked><span>Patient sent us</span></label>
+      <label><input type="radio" name="dir" value="out"><span>We send to patient</span></label>
+    </div>
+    <label>Patient</label>
+    <input class="pfind" placeholder="Type a name, MRN or phone" autocomplete="off" aria-label="Find patient">
+    <div class="pick-list"></div>
+    <input type="hidden" name="patient_id" required>
+    <label for="nb">Message</label>
+    <textarea id="nb" name="body" rows="3" required placeholder="What time are visiting hours?"></textarea>
+    <button class="btn go" style="width:100%" disabled>Pick a patient first</button>
+    <p class="muted dr-small new-hint" style="margin:0">The messages agent reads it straight away: it answers admin questions, and sends anything about symptoms to the nurse station.</p>
+  </form>
+</template>
+
+<div class="dr-backdrop" id="drb" hidden></div>
+<aside class="drawer" id="drawer" aria-modal="true" role="dialog" hidden></aside>
+
+<script>
+{
+  const PATIENTS = {{ patients|tojson }};
+  const pane = document.getElementById('pane'), drawer = document.getElementById('drawer'), drb = document.getElementById('drb');
+  const mobile = () => window.innerWidth <= 760;
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const close = () => { drawer.hidden = true; drb.hidden = true; drawer.innerHTML = ''; drawer.classList.remove('full'); document.body.classList.remove('noscroll'); };
+  drb.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+
+  const wire = root => {
+    const body = root.querySelector('.cv-body'); if (body) body.scrollTop = body.scrollHeight;
+    const ta = root.querySelector('textarea');
+    root.querySelectorAll('.qr').forEach(q => q.addEventListener('click', () => { ta.value = q.dataset.text; ta.focus(); }));
+    const back = root.querySelector('.cv-back'); if (back) back.addEventListener('click', close);
+    const d = root.querySelector('.draft'), why = root.querySelector('.draft-why');
+    if (d) d.addEventListener('click', async () => {
+      d.disabled = true; why.textContent = 'Drafting…';
+      try {
+        const r = await (await fetch('/messages/' + d.dataset.pid + '/draft', {method: 'POST'})).json();
+        if (r.error) { why.textContent = r.error; }
+        else { ta.value = r.draft; why.textContent = (r.source === 'ai' ? 'AI draft' : 'Standard reply') + '. Read it before sending'; ta.focus(); }
+      } catch (e) { why.textContent = 'Could not draft, write it yourself'; }
+      finally { d.disabled = false; }
+    });
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) ta.form.requestSubmit(); });
+    root.querySelector('form').addEventListener('submit', e => {
+      const s = e.submitter;
+      if (!(s && s.formAction.includes('/handled')) && !ta.value.trim()) { e.preventDefault(); ta.focus(); }
+    });
+  };
+
+  const openThread = pid => {
+    const t = document.getElementById('t-thread-' + pid); if (!t) return;
+    document.querySelectorAll('.thread').forEach(x => x.classList.toggle('on', x.dataset.pid == pid));
+    if (mobile()) {
+      drawer.innerHTML = ''; drawer.appendChild(t.content.cloneNode(true)); drawer.classList.add('full');
+      drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll'); wire(drawer);
+    } else {
+      pane.innerHTML = ''; pane.appendChild(t.content.cloneNode(true)); pane.classList.remove('in'); void pane.offsetWidth; pane.classList.add('in'); wire(pane);
+    }
+    history.replaceState(null, '', '?p=' + pid);
+  };
+  document.querySelectorAll('.thread').forEach(b => b.addEventListener('click', () => openThread(b.dataset.pid)));
+  const start = {{ open_pid or 'null' }} || (!mobile() && document.querySelector('.thread') ? document.querySelector('.thread').dataset.pid : null);
+  if (start) openThread(start);
+
+  // filters
+  let filter = 'all';
+  const apply = () => {
+    const q = document.getElementById('tq').value.trim().toLowerCase(); let n = 0;
+    document.querySelectorAll('.thread').forEach(t => {
+      const ok = (filter === 'all' || t.dataset[filter] === '1') && (!q || t.dataset.q.includes(q));
+      t.hidden = !ok; n += ok;
+    });
+    document.getElementById('nothreads').hidden = n > 0;
+  };
+  document.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
+    filter = b.dataset.filter;
+    document.querySelectorAll('.inbox-tools [data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === filter));
+    apply();
+  }));
+  document.getElementById('tq').addEventListener('input', apply);
+
+  // new message
+  document.getElementById('newmsg').addEventListener('click', () => {
+    drawer.innerHTML = ''; drawer.appendChild(document.getElementById('t-new').content.cloneNode(true));
+    drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll');
+    drawer.querySelector('.dr-close').addEventListener('click', close);
+    const f = drawer.querySelector('.new-form'), q = f.querySelector('.pfind'), list = f.querySelector('.pick-list'), go = f.querySelector('button.go');
+    let name = '';
+    const label = () => { go.textContent = name ? (f.dir.value === 'in' ? 'Log message from ' : 'Send to ') + name : 'Pick a patient first'; };
+    f.querySelectorAll('input[name=dir]').forEach(r => r.addEventListener('change', () => {
+      f.action = f.dir.value === 'in' ? '{{ url_for("inbound") }}' : (f.patient_id.value ? '/messages/' + f.patient_id.value + '/send' : '');
+      f.querySelector('.new-hint').textContent = f.dir.value === 'in'
+        ? 'The messages agent reads it straight away: it answers admin questions, and sends anything about symptoms to the nurse station.'
+        : 'Sent now as a staff message.';
+      label();
+    }));
+    const render = () => {
+      const s = q.value.trim().toLowerCase();
+      const hits = PATIENTS.filter(p => !s || (p.name + ' ' + p.mrn + ' ' + p.phone).toLowerCase().includes(s)).slice(0, 5);
+      list.innerHTML = hits.map(p => `<button type="button" class="pick" data-id="${p.id}" data-name="${esc(p.name)}"><span>${esc(p.name)}</span><span class="mono muted">${esc(p.mrn)}</span></button>`).join('');
+      list.querySelectorAll('.pick').forEach(x => x.addEventListener('click', () => {
+        list.querySelectorAll('.pick').forEach(y => y.classList.toggle('on', y === x));
+        f.patient_id.value = x.dataset.id; name = x.dataset.name; go.disabled = false;
+        if (f.dir.value === 'out') f.action = '/messages/' + x.dataset.id + '/send';
+        label();
+      }));
+    };
+    q.addEventListener('input', render); render(); q.focus();
+  });
+}
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.ms-stats [data-count]').forEach(el => {
+    const end = +el.dataset.count; if (!end) return; const st = performance.now();
+    (function f(x) { const p = Math.min(1, (x - st) / 700); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); })(st); });
+</script>
+{% endblock %}

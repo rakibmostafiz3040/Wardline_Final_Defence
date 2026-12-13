@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% set WHERE = {'appointments': ('schedule', 'Appointments'), 'slots': ('schedule', 'Appointments'), 'providers': ('schedule', 'Appointments'),
+  'messages': ('messages', 'Messages'), 'beds': ('beds', 'Beds'), 'bed_requests': ('beds', 'Beds'), 'admissions': ('beds', 'Beds'),
+  'shifts': ('staffing', 'Staffing'), 'purchase_orders': ('supplies', 'Supplies'), 'inventory': ('supplies', 'Supplies'),
+  'claims': ('billing', 'Billing'), 'charges': ('billing', 'Billing'), 'exceptions': ('exceptions', 'Needs a person')} %}
+{% block content %}
+<div class="page-head">
+  <div>
+    {% if since is not none %}
+    <h1>What {{ ui.agent_name(actor) if actor else 'the agents' }} just did</h1>
+    <p class="sub">{{ rows|length }} {{ 'action' if rows|length == 1 else 'actions' }} from this run, newest first. Use the links on the right to open each one where it happened.</p>
+    {% else %}
+    <h1>Audit log</h1>
+    <p class="sub">Every write by an agent or a person, including writes the permission map refused.</p>
+    {% endif %}
+  </div>
+  {% if since is not none %}<a class="btn" href="{{ url_for('audit') }}">Full audit log</a>{% endif %}
+</div>
+{% if since is none %}
+<div class="tabs lg-tabs">
+  <a href="{{ url_for('audit') }}" class="{{ 'on' if not actor }}">All</a>
+  {% for k, a in agents.items() %}<a href="{{ url_for('audit', actor=k) }}" class="{{ 'on' if actor == k }}">{{ a.name }}</a>{% endfor %}
+  <a href="{{ url_for('audit', actor='staff') }}" class="{{ 'on' if actor == 'staff' }}">Staff</a>
+</div>
+{% endif %}
+<section class="card lg-card">
+  {% if rows %}
+  <div class="lg-tools"><div class="search">{{ ui.icon('search') }}<input id="lgq" placeholder="Search what happened" aria-label="Search the log" autocomplete="off"></div><span class="mono muted" id="lgn">{{ rows|length }} entries</span></div>
+  <div class="lg-tw">
+  <table class="lg-t">
+    <tr><th style="width:120px">Time</th><th style="width:150px">By</th><th style="width:140px">Action</th><th>What happened</th><th class="num">Where</th></tr>
+    {% for r in rows %}
+    {% set w = WHERE.get(r.entity) %}
+    <tr class="lg-row {{ 'is-staff' if r.actor.startswith('staff') }}" style="--i:{{ loop.index0 if loop.index0 < 20 else 20 }}" data-q="{{ (r.actor ~ ' ' ~ r.action ~ ' ' ~ (r.detail or ''))|lower }}">
+      <td class="mono muted lg-nw">{{ r.ts|dt('%d %b · %H:%M') }}</td>
+      <td class="lg-nw"><span class="lg-by"><i>{{ ui.agent_name(r.actor)[:1] }}</i>{{ ui.agent_name(r.actor) }}</span></td>
+      <td>{% if r.action == 'blocked' %}<span class="status"><span class="dot bad"></span>Blocked</span>
+          {% elif r.action == 'escalated' %}<span class="status"><span class="dot warn"></span>Sent to a person</span>
+          {% elif r.action.startswith('AI') %}{{ ui.ai_tag() }} {{ r.action[3:]|capitalize }}
+          {% else %}{{ r.action|capitalize }}{% endif %}</td>
+      <td class="secondary">{{ r.detail }}</td>
+      <td class="num">{% if w %}<a class="go-link" href="{{ url_for(w[0]) }}">{{ w[1] }} →</a>{% else %}<span class="mono muted">{{ r.entity }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  <script>{const q=document.getElementById('lgq'),rows=[...document.querySelectorAll('.lg-row')];q.addEventListener('input',()=>{const t=q.value.trim().toLowerCase();let n=0;rows.forEach(r=>{const ok=!t||r.dataset.q.includes(t);r.hidden=!ok;n+=ok;});document.getElementById('lgn').textContent=n+' entries';});}</script>
+  {% else %}<div class="empty">Nothing new this run. Everything was already up to date.</div>{% endif %}
+</section>
+{% endblock %}
